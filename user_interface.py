@@ -138,7 +138,7 @@ class Option(UIElement):
 
     def toggle_on(self):
         self.on = True
-        self.image.fill("gray", special_flags=pg.BLEND_RGBA_MULT)
+        self.image.fill("darkgray", special_flags=pg.BLEND_RGBA_MULT)
 
     def toggle_off(self):
         self.on = False

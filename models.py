@@ -33,13 +33,13 @@ class World:
     # the city graph, and sets the total population to the starting cities population
     def spawn(self, side_len):
         self.tiles = [[
-            City() if (x, y) == (side_len // 2, side_len // 2) else
+            City((x, y)) if (x, y) == (side_len // 2, side_len // 2) else
             Wilderness() if random.random() > .2 else
             None for x in range(side_len)
         ] for y in range(side_len)]
 
         self.current_pos = (side_len // 2, side_len // 2)
-        self.city_graph = {self.get_tile(self.current_pos): []}
+        self.city_graph = {self.get_city(): []}
         self.population = self.get_city().population
 
     def construct_tiles(self, labor):
@@ -51,7 +51,7 @@ class World:
             elif build_type == "build field":
                 self.tiles[y][x] = Field()
             else:  # TODO: remove population of new city from old city
-                settlement = City()
+                settlement = City((x, y))
                 self.connect_city(settlement)
                 self.tiles[y][x] = settlement
 
@@ -71,7 +71,8 @@ class World:
 
 
 class Labor:
-    def __init__(self, workers):
+    def __init__(self, workers, loc):
+        self.location = loc
         self.tasks = {}
         self.construction = []
 
@@ -86,7 +87,7 @@ class Labor:
             return None
 
     def get_hunger(self):
-        return self.hunters * 6 + self.farmers * 5 + self.available * 4
+        return self.hunters * 4 + self.farmers * 3 + self.available * 2
 
     def take_workers(self, workers):
         if workers <= self.available:
@@ -136,29 +137,29 @@ class Labor:
 
             del self.tasks[pos]
 
-    def complete_tasks(self):
+    def complete_tasks(self, morale):
         resources = 0
 
         for pos in self.tasks.keys():
             task = self.tasks[pos]
             if task.type == "collect":
-                resources += task.tile.collect(task.workers)
+                resources += task.tile.collect(task.workers, get_distance(self.location, pos), morale)
             else:
                 self.construction.append((pos, task.type))
         return resources
 
 
 class City:
-    def __init__(self):
+    def __init__(self, loc):
         self.population = 128
         self.morale = .1
         self.fullness = 0
         self.food_supply = 0
 
-        self.labor = Labor(self.population)
+        self.labor = Labor(self.population, loc)
 
     def update(self):
-        self.food_supply += self.labor.complete_tasks()
+        self.food_supply += self.labor.complete_tasks(self.morale)
 
         starvation = max(self.population - self.food_supply, 0)
         disease = 0
@@ -174,6 +175,7 @@ class City:
 
         increase = round(self.population * fullness * self.morale)
         delta = increase - decrease
+        self.fullness = round(fullness, 2)
         self.population += delta
         self.labor.add_available(delta)
 
@@ -212,30 +214,48 @@ class Resource:
         self.resources = cap
         self.produced = 0
 
-    def collect(self, workers):  # TODO
+    def marginal_gain(self, groups):
+        return 2
+
+    def density(self):
+        return self.resources / self.carry_cap
+
+    def worker_output(self, groups):
+        return sum([self.marginal_gain(i) for i in range(groups)])
+
+    def collect(self, workers, distance, morale):
+        groups = workers // 16
+        distance_factor = (-.5 * (distance - 1) + 1)
+        density_factor = self.density() ** .25
+        morale_factor = morale ** .25
+
+        self.produced = round(min(
+            self.worker_output(groups) * workers * density_factor * distance_factor * morale_factor,
+            self.resources - .001
+        ))
+        self.resources -= self.produced
         return self.produced
 
     def update(self):
-        self.resources += self.resources * (1 - self.resources / self.carry_cap)
+        self.resources += self.resources * (1 - self.density())
 
 
 class Wilderness(Resource):
     def __init__(self):
         super().__init__(10000)
 
-    def collect(self, workers):
-        return self.produced
-
+    def marginal_gain(self, groups):
+        return -.5 * groups * (groups - 8)
 
 class Field(Resource):
     def __init__(self):
         super().__init__(100000)
 
-    def collect(self, workers):
-        return self.produced
+    def marginal_gain(self, groups):
+        return 2 + 3 * groups
 
 
-def distance(at, to):
+def get_distance(at, to):
     a1, b1 = at
     a2, b2 = to
     return math.sqrt((a2 - a1) ** 2 + (b2 - b1) ** 2)

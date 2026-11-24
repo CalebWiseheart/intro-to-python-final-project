@@ -1,7 +1,7 @@
 import pygame as pg
 from visuals import Viewport, Highlighter
 from user_interface import CityMenu, WildernessMenu, PlainMenu, FieldMenu, Button, Info
-from models import World, City, Wilderness, Field, distance
+from models import World, City, Wilderness, Field, get_distance
 
 FRAMERATE = 60
 
@@ -36,12 +36,12 @@ def main():
         wilderness_menu.close()
         plain_menu.close()
         field_menu.close()
-        if close_all:
+        if close_all:  # TODO remove
             city_menu.close()
 
 
     def update_and_refresh():
-        close_menus(True)
+        close_menus()
         world.update()
         viewport.render_background(world.tiles)
 
@@ -61,7 +61,7 @@ def main():
             elif event.type == pg.WINDOWRESIZED:
                 viewport.resize()
                 viewport.set_center((16, 16))
-                viewport.render_background(world)
+                viewport.render_background(world.tiles)
                 anchor_all(ui, viewport.rect)
                 highlighter.reselect(viewport)
             elif event.type == pg.MOUSEBUTTONDOWN:
@@ -71,7 +71,7 @@ def main():
                 if interaction:
                     for element in interaction:
                         element.click(mouse)
-                else:
+                else:  # TODO Make sure mouse is in range
                     highlighter.select(tile_pos, viewport)
                     tile = world.get_tile(tile_pos)
 
@@ -90,14 +90,14 @@ def main():
 
                     if type(tile) is Wilderness:
                         close_menus()
-                        if distance(world.current_pos, tile_pos) > 3:
+                        if get_distance(world.current_pos, tile_pos) > 3:
                             highlighter.deselect()
                         else:
                             wilderness_menu.spawn(ui, viewport.rect, spawn_attr, spawn_pos)
                             wilderness_menu.set_task(world.get_city().labor, tile_pos, tile)
                     elif type(tile) is Field:
                         close_menus()
-                        if distance(world.current_pos, tile_pos) > 3:
+                        if get_distance(world.current_pos, tile_pos) > 3:
                             highlighter.deselect()
                         else:
                             field_menu.spawn(ui, viewport.rect, spawn_attr, spawn_pos)
