@@ -137,8 +137,11 @@ class Option(UIElement):
         self.alts = []
 
     def toggle_on(self):
-        self.on = True
-        self.image.fill("darkgray", special_flags=pg.BLEND_RGBA_MULT)
+        if not self.on:
+            self.on = True
+            self.image.fill("darkgray", special_flags=pg.BLEND_RGBA_MULT)
+            for option in self.alts:
+                option.toggle_off()
 
     def toggle_off(self):
         self.on = False
@@ -147,8 +150,6 @@ class Option(UIElement):
     def click(self, mouse):
         if not self.on:
             self.toggle_on()
-            for option in self.alts:
-                option.toggle_off()
         else:
             self.toggle_off()
 
@@ -281,7 +282,10 @@ class WildernessMenu(TileMenu):
         self.task_maker = TaskMaker(labor, pos, tile)
         self.last_yield.obj = tile
         self.counter.count = self.task_maker.task.workers
-        self.to_plain.on = self.task_maker.task.type == "build plain"
+        if self.task_maker.task.type == "build plain":
+            self.to_plain.toggle_on()
+        else:
+            self.to_plain.toggle_off()
 
     def update(self):
         self.elements.update()
@@ -357,6 +361,9 @@ class PlainMenu(TileMenu):
                 self.task_maker.set_task(Task.build_city(self.task_maker.task.tile))
             elif not self.to_field.on and not self.to_city.on and self.task_maker.task.workers != 0:
                 self.task_maker.set_task(Task.collect(self.task_maker.task.tile))
+
+            if self.workers.obj != self.task_maker.task:
+                self.workers.obj = self.task_maker.task
 
 
 class CityMenu(Menu):

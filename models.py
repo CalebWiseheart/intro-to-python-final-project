@@ -26,7 +26,18 @@ class World:
 
 
     def connect_city(self, city):
-        pass
+        edges = []
+        vertices = list(self.city_graph.keys())
+        vertices.sort(key=lambda v: get_distance(city.location, v.location))
+
+        for vertex in vertices:
+            distance = get_distance(city.location, vertex.location)
+
+            if True not in [get_distance(edge.location, vertex.location) < distance for edge in edges]:
+                self.city_graph[vertex].append(city)
+                edges.append(vertex)
+        self.city_graph[city] = edges
+
 
     # Given the side length of the world, fills its tiles list randomly with wilderness and plains tiles up to the side
     # length with one city tile in the center, then sets the current pos to the starting city, adds the starting city to
@@ -64,7 +75,7 @@ class World:
                     tile.update()
 
         self.population = 0
-        for city in self.city_graph:
+        for city in list(self.city_graph.keys()):
             city.update()
             self.construct_tiles(city.labor)
             self.population += city.population
@@ -151,12 +162,16 @@ class Labor:
 
 class City:
     def __init__(self, loc):
+        self.location = loc
+
         self.population = 128
         self.morale = .1
         self.fullness = 0
         self.food_supply = 0
 
         self.labor = Labor(self.population, loc)
+
+        self.abandoned = False
 
     def update(self):
         self.food_supply += self.labor.complete_tasks(self.morale)
@@ -178,6 +193,10 @@ class City:
         self.fullness = round(fullness, 2)
         self.population += delta
         self.labor.add_available(delta)
+
+        if self.morale == 0 or self.population == 0:
+            self.abandoned = True
+            self.update = lambda: None
 
 
 def delta_morale(delta_full, mortal):
@@ -215,13 +234,13 @@ class Resource:
         self.produced = 0
 
     def marginal_gain(self, groups):
-        return 2
+        return 1
 
     def density(self):
         return self.resources / self.carry_cap
 
     def worker_output(self, groups):
-        return sum([self.marginal_gain(i) for i in range(groups)])
+        return max(sum([self.marginal_gain(i) for i in range(1, groups + 1)]), 1)
 
     def collect(self, workers, distance, morale):
         groups = workers // 16
@@ -245,14 +264,14 @@ class Wilderness(Resource):
         super().__init__(10000)
 
     def marginal_gain(self, groups):
-        return -.5 * groups * (groups - 8)
+        return max(3 + -.5 * groups, -1)
 
 class Field(Resource):
     def __init__(self):
         super().__init__(100000)
 
     def marginal_gain(self, groups):
-        return 2 + 3 * groups
+        return max(2 + -.2 * groups, -1)
 
 
 def get_distance(at, to):

@@ -11,7 +11,7 @@ class Viewport:
         self.offset = pg.Vector2()
         self.background = self.surface.copy()
 
-    def render_background(self, tiles):
+    def render_background(self, tiles, graph):
         self.background = pg.Surface((self.rect.width, self.rect.height))
 
         for y in range(len(tiles)):
@@ -25,6 +25,17 @@ class Viewport:
                         TILE_SIDE_LEN,
                         TILE_SIDE_LEN
                     )
+                )
+
+        for vertex in graph:
+            to_center = pg.Vector2(TILE_SIDE_LEN // 2, TILE_SIDE_LEN // 2)
+            for edge in graph[vertex]:
+                pg.draw.line(
+                    self.background,
+                    "yellow",
+                    self.world_to_screen(vertex.location) + to_center,
+                    self.world_to_screen(edge.location) + to_center,
+                    10
                 )
 
     def set_center(self, pos):
@@ -77,4 +88,4 @@ class Highlighter(pg.sprite.Sprite):
 def get_color(tile):
     return "darkgreen" if type(tile) is Wilderness else \
         "goldenrod" if type(tile) is Field else \
-            "brown" if type(tile) is City else "green"
+            ("brown" if not tile.abandoned else "grey") if type(tile) is City else "green"

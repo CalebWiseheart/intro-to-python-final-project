@@ -23,7 +23,7 @@ def main():
     world.spawn(32)
 
     viewport.set_center(world.current_pos)
-    viewport.render_background(world.tiles)
+    viewport.render_background(world.tiles, world.city_graph)
 
     highlighter = Highlighter()
 
@@ -43,7 +43,7 @@ def main():
     def update_and_refresh():
         close_menus()
         world.update()
-        viewport.render_background(world.tiles)
+        viewport.render_background(world.tiles, world.city_graph)
 
     button = Button(render_button(), update_and_refresh, "topright", (.99, .01))
     population = Info(world, "population", "center", (.5, .05), True)
@@ -61,7 +61,7 @@ def main():
             elif event.type == pg.WINDOWRESIZED:
                 viewport.resize()
                 viewport.set_center((16, 16))
-                viewport.render_background(world.tiles)
+                viewport.render_background(world.tiles, world.city_graph)
                 anchor_all(ui, viewport.rect)
                 highlighter.reselect(viewport)
             elif event.type == pg.MOUSEBUTTONDOWN:
@@ -106,13 +106,13 @@ def main():
                         highlighter.deselect()
                         if city_menu in ui.sprites():
                             city_menu.close()
-                        else:
+                        elif not tile.abandoned:
                             city_menu.spawn(ui, viewport.rect, "topleft", (.01, .01))
                     elif type(tile) is City:
                         highlighter.deselect()
                         world.current_pos = tile_pos
                         viewport.set_center(world.current_pos)
-                        viewport.render_background(world.tiles)
+                        viewport.render_background(world.tiles, world.city_graph)
                         city_menu.set_city(world.get_city())
                         city_menu.spawn(ui, viewport.rect, "topleft", (.01, .01))
                     else:
