@@ -11,7 +11,7 @@ class World:
     def __init__(self):
         self.tiles = []
         self.city_graph = {}
-        self.population = 0
+        self.population = 128
         self.current_pos = None
 
     # Given a position in the world returns the tile at that position
@@ -24,7 +24,9 @@ class World:
         x, y = self.current_pos
         return self.tiles[y][x]
 
-
+    # Given a new city, iterates over each city in city graph sorted by closeness, and if the vertex is closer to the
+    # new city than any of the cities edges, the vertex is added as an edge to the city, and the city as an edge to the
+    # vertex
     def connect_city(self, city):
         edges = []
         vertices = list(self.city_graph.keys())
@@ -36,6 +38,7 @@ class World:
             if True not in [get_distance(edge.location, vertex.location) < distance for edge in edges]:
                 self.city_graph[vertex].append(city)
                 edges.append(vertex)
+
         self.city_graph[city] = edges
 
 
@@ -53,21 +56,44 @@ class World:
         self.city_graph = {self.get_city(): []}
         self.population = self.get_city().population
 
-    def construct_tiles(self, labor):
-        while labor.construction:
-            (x, y), build_type = labor.construction.pop()
+    # Given a city, pops values from the cities labors construction and replaces the tile at the position with a new
+    # tile based of the build type, until the stack is empty
+    def construct_tiles(self, city):
+        while city.labor.construction:
+            (x, y), build_type = city.labor.construction.pop()
 
             if build_type == "build plain":
                 self.tiles[y][x] = None
             elif build_type == "build field":
                 self.tiles[y][x] = Field()
-            else:  # TODO: remove population of new city from old city
+            else:
                 settlement = City((x, y))
                 self.connect_city(settlement)
                 self.tiles[y][x] = settlement
+                settlement.immigration += 128
+                city.immigration -= 128
 
-            labor.remove_task((x, y))
+            city.labor.remove_task((x, y))
 
+    # Iterates over each city and its edges in the graph; if a city has a higher morale than its edge then immigration
+    # occurs if else then emigration occurs; each city is checked twice
+    def migrate(self):
+        for city in self.city_graph:
+            for edge in self.city_graph[city]:
+                if city.morale > edge.morale:
+                    immigration = round((city.morale - edge.morale) / city.morale * .1 * edge.population)
+                else:
+                    immigration = -round(edge.morale - city.morale) / edge.morale * .1 * city.population
+                city.immigration += immigration
+                edge.immigration -= immigration
+
+
+    # Iterates over each city and its edges in the graph; if a city has a surplus of food then the food is exported to
+    # each edge weighted by its fullness
+    def trade(self):
+        pass
+
+    # updates all the tiles and cities
     def update(self):
         for row in self.tiles:
             for tile in row:
@@ -76,11 +102,21 @@ class World:
 
         self.population = 0
         for city in list(self.city_graph.keys()):
-            city.update()
-            self.construct_tiles(city.labor)
-            self.population += city.population
+            if not city.abandoned:
+                city.update()
+                self.construct_tiles(city)
+                self.population += city.population
+            elif city.population != 0:
+                del self.city_graph[city]
+
+        self.migrate()
+        self.trade()
 
 
+# Component class representing the tasks to be carried out by a city; through its location, a dictionary with tasks as
+# values and the position of each task as its key, a list containing the tasks involving creating new tiles, and the
+# division of workers; with methods for getting, adding, and removing tasks, completing tasks, and keeping tally of the
+# division of workers
 class Labor:
     def __init__(self, workers, loc):
         self.location = loc
@@ -91,41 +127,14 @@ class Labor:
         self.hunters = 0
         self.farmers = 0
 
+    # Given the position of a tile, returns the task corresponding to that position if else returns None
     def get_task(self, pos):
         if pos in self.tasks:
             return self.tasks[pos]
         else:
             return None
 
-    def get_hunger(self):
-        return self.hunters * 4 + self.farmers * 3 + self.available * 2
-
-    def take_workers(self, workers):
-        if workers <= self.available:
-            self.available -= workers
-            return workers
-        else:
-            return 0
-
-    # Given a change in population, adds the change to the available workers, and if there are no longer enough workers
-    # to complete all the tasks, then workers are removed from each task until the total number of workers is equal to
-    # the population, starting from the task with the lowest last yield to the highest
-    def add_available(self, delta):
-        self.available += delta
-        if self.available < 0:
-            for task in sorted(self.tasks.values(), key=lambda value: value.tile.produced):
-                if task.workers >= -self.available:
-                    task.workers += self.available
-                    self.hunters += self.available if type(task.tile) is Wilderness else 0
-                    self.farmers += self.available if type(task.tile) is Field else 0
-                    self.available = 0
-                    break
-                else:
-                    self.available += task.workers
-                    self.hunters -= task.workers if type(task.tile) is Wilderness else 0
-                    self.farmers -= task.workers if type(task.tile) is Field else 0
-                    task.workers = 0
-
+    # Given a position and a task, adds the position and task to the dictionary and ups the tally of workers
     def add_task(self, pos, task):
         is_collect = task.type == "collect"
         if is_collect and type(task.tile) is Wilderness:
@@ -135,6 +144,7 @@ class Labor:
 
         self.tasks[pos] = task
 
+    # Given the position of a task, removes the task and decreases the tally of workers if it exists
     def remove_task(self, pos):
         if pos in self.tasks:
             task = self.tasks[pos]
@@ -148,6 +158,9 @@ class Labor:
 
             del self.tasks[pos]
 
+    # Given the cities morale, iterates over each task and if the task is to collect then collect is called on the tasks
+    # tile and added to the sum of collected resources, if else the position and type is added to the construction array
+    # to be carried out by the world; returns the sum of collected resources
     def complete_tasks(self, morale):
         resources = 0
 
@@ -159,12 +172,44 @@ class Labor:
                 self.construction.append((pos, task.type))
         return resources
 
+    # Returns the max amount of food a city will eat with hunters eating the most and free loaders eating the least
+    def get_hunger(self):
+        return self.hunters * 4 + self.farmers * 3 + self.available * 2
+
+    # Given a number of workers requested, if there are enough workers available then the workers are subtracted from
+    # available and returns the requested workers, if else returns 0
+    def take_workers(self, workers):
+        if workers <= self.available:
+            self.available -= workers
+            return workers
+        else:
+            return 0
+
+    # Given a change in population, adds the change to the available workers, and if there are no longer enough workers
+    # to complete all the tasks, then workers are removed from each task until the total number of workers is equal to
+    # the population, starting from the task with the lowest last yield to the highest
+    def add_available(self, delta):
+        self.available += delta
+        if self.available < 0:
+            for task in sorted(self.tasks.values(), key=lambda value: value.tile.produced if value.tile else 0):
+                if task.workers >= -self.available:
+                    task.workers += self.available
+                    self.hunters += self.available if type(task.tile) is Wilderness else 0
+                    self.farmers += self.available if type(task.tile) is Field else 0
+                    self.available = 0
+                    break
+                else:
+                    self.available += task.workers
+                    self.hunters -= task.workers if type(task.tile) is Wilderness else 0
+                    self.farmers -= task.workers if type(task.tile) is Field else 0
+                    task.workers = 0
+
 
 class City:
     def __init__(self, loc):
         self.location = loc
 
-        self.population = 128
+        self.population = 0
         self.morale = .1
         self.fullness = 0
         self.food_supply = 0
@@ -172,6 +217,7 @@ class City:
         self.labor = Labor(self.population, loc)
 
         self.abandoned = False
+        self.immigration = 0
 
     def update(self):
         self.food_supply += self.labor.complete_tasks(self.morale)
@@ -191,12 +237,11 @@ class City:
         increase = round(self.population * fullness * self.morale)
         delta = increase - decrease
         self.fullness = round(fullness, 2)
-        self.population += delta
+        self.population += delta + self.immigration
+        self.immigration = 0
         self.labor.add_available(delta)
 
-        if self.morale == 0 or self.population == 0:
-            self.abandoned = True
-            self.update = lambda: None
+        self.abandoned = self.morale == 0 or self.population == 0
 
 
 def delta_morale(delta_full, mortal):

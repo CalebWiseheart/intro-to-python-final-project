@@ -308,13 +308,20 @@ class WildernessMenu(TileMenu):
 class FieldMenu(TileMenu):
     def __init__(self):
         self.counter = Switch("midright", (.9, .3))
+        self.last_yield = Info(None, "produced", "midright", (.8, .4))
         super().__init__((250, 375), [
             Text("Field", "center", (.5, .15)),
             self.counter,
             Info(self.counter, "count", "midright", (.8, .3)),
             Text("Farmers: ", "midleft", (.1, .3)),
-            Text("Last Yield: ", "midleft", (.1, .4))
+            Text("Last Yield: ", "midleft", (.1, .4)),
+            self.last_yield
         ])
+
+    def set_task(self, labor, pos, tile):
+        self.task_maker = TaskMaker(labor, pos, tile)
+        self.last_yield.obj = tile
+        self.counter.count = self.task_maker.task.workers
 
     def update(self):
         self.elements.update()

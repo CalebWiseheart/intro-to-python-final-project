@@ -48,6 +48,7 @@ class Viewport:
         self.rect = self.surface.get_rect()
 
     def clear(self):
+        self.surface.fill("blue")
         self.surface.blit(self.background)
 
     def world_to_screen(self, pos):

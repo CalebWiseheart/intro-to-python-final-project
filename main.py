@@ -32,12 +32,10 @@ def main():
     plain_menu = PlainMenu()
     field_menu = FieldMenu()
 
-    def close_menus(close_all=False):
+    def close_menus():
         wilderness_menu.close()
         plain_menu.close()
         field_menu.close()
-        if close_all:  # TODO remove
-            city_menu.close()
 
 
     def update_and_refresh():
@@ -71,7 +69,7 @@ def main():
                 if interaction:
                     for element in interaction:
                         element.click(mouse)
-                else:  # TODO Make sure mouse is in range
+                elif 0 < tile_pos[0] < len(world.tiles) and 0 < tile_pos[1] < len(world.tiles[0]):
                     highlighter.select(tile_pos, viewport)
                     tile = world.get_tile(tile_pos)
 
