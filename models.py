@@ -41,7 +41,6 @@ class World:
 
         self.city_graph[city] = edges
 
-
     # Given the side length of the world, fills its tiles list randomly with wilderness and plains tiles up to the side
     # length with one city tile in the center, then sets the current pos to the starting city, adds the starting city to
     # the city graph, and sets the total population to the starting cities population
@@ -54,7 +53,8 @@ class World:
 
         self.current_pos = (side_len // 2, side_len // 2)
         self.city_graph = {self.get_city(): []}
-        self.population = self.get_city().population
+        self.get_city().population = self.population
+        self.get_city().labor.add_available(self.population)
 
     # Given a city, pops values from the cities labors construction and replaces the tile at the position with a new
     # tile based of the build type, until the stack is empty
@@ -70,10 +70,28 @@ class World:
                 settlement = City((x, y))
                 self.connect_city(settlement)
                 self.tiles[y][x] = settlement
-                settlement.immigration += 128
-                city.immigration -= 128
+                settlement.immigration += 16
+                city.immigration -= 16
 
             city.labor.remove_task((x, y))
+
+    def update_resources(self):
+        for row in self.tiles:
+            for tile in row:
+                if type(tile) is not City and tile is not None:
+                    tile.update()
+
+    def cultivate_cities(self):
+        for city in list(self.city_graph.keys()):
+            city.cultivate()
+            self.construct_tiles(city)
+            if city.abandoned and city.population > 0:
+                sum_distance = sum([get_distance(city.location, edge.location) for edge in self.city_graph[city]])
+                for edge in self.city_graph[city]:
+                    edge.immigration += round(
+                        (sum_distance - get_distance(city.location, edge.location)) / sum_distance * city.population
+                    )
+                del self.city_graph[city]
 
     # Iterates over each city and its edges in the graph; if a city has a higher morale than its edge then immigration
     # occurs if else then emigration occurs; each city is checked twice
@@ -82,35 +100,34 @@ class World:
             for edge in self.city_graph[city]:
                 if city.morale > edge.morale:
                     immigration = round((city.morale - edge.morale) / city.morale * .1 * edge.population)
-                else:
-                    immigration = -round(edge.morale - city.morale) / edge.morale * .1 * city.population
-                city.immigration += immigration
-                edge.immigration -= immigration
-
+                    city.immigration += immigration
+                    edge.immigration -= immigration
 
     # Iterates over each city and its edges in the graph; if a city has a surplus of food then the food is exported to
     # each edge weighted by its fullness
     def trade(self):
-        pass
+        for city in self.city_graph:
+            sum_full = sum([edge.fullness if edge.fullness else 0 for edge in self.city_graph[city]])
+            if sum_full != 0:
+                for edge in self.city_graph[city]:
+                    if edge.food_supply == 0:
+                        export = round((sum_full - edge.fullness) / sum_full * city.food_supply)
+                        city.food_supply -= export
+                        edge.food_supply += export
+
+    def update_cities(self):
+        self.population = 0
+        for city in self.city_graph:
+            city.update()
+            self.population += city.population
 
     # updates all the tiles and cities
     def update(self):
-        for row in self.tiles:
-            for tile in row:
-                if type(tile) is not City and tile is not None:
-                    tile.update()
-
-        self.population = 0
-        for city in list(self.city_graph.keys()):
-            if not city.abandoned:
-                city.update()
-                self.construct_tiles(city)
-                self.population += city.population
-            elif city.population != 0:
-                del self.city_graph[city]
-
+        self.update_resources()
+        self.cultivate_cities()
         self.migrate()
         self.trade()
+        self.update_cities()
 
 
 # Component class representing the tasks to be carried out by a city; through its location, a dictionary with tasks as
@@ -167,7 +184,7 @@ class Labor:
         for pos in self.tasks.keys():
             task = self.tasks[pos]
             if task.type == "collect":
-                resources += task.tile.collect(task.workers, get_distance(self.location, pos), morale)
+                resources += task.tile.collect(task.workers, get_distance(self.location, pos), max(morale, 0))
             else:
                 self.construction.append((pos, task.type))
         return resources
@@ -175,6 +192,9 @@ class Labor:
     # Returns the max amount of food a city will eat with hunters eating the most and free loaders eating the least
     def get_hunger(self):
         return self.hunters * 4 + self.farmers * 3 + self.available * 2
+
+    def get_conditions(self):
+        return (self.available + self.hunters * .5) / (self.available + self.hunters + self.farmers)
 
     # Given a number of workers requested, if there are enough workers available then the workers are subtracted from
     # available and returns the requested workers, if else returns 0
@@ -218,8 +238,9 @@ class City:
 
         self.abandoned = False
         self.immigration = 0
+        self.delta = 0
 
-    def update(self):
+    def cultivate(self):
         self.food_supply += self.labor.complete_tasks(self.morale)
 
         starvation = max(self.population - self.food_supply, 0)
@@ -231,22 +252,27 @@ class City:
         fullness = min(self.food_supply / hunger if not starvation else 0, 1)
         self.food_supply -= min(hunger, self.food_supply)
 
-        self.morale += delta_morale(fullness - self.fullness, decrease / self.population)
-        self.morale = round(self.morale, 2)
+        self.morale += delta_morale(
+            fullness - self.fullness,
+            decrease / self.population,
+            (self.labor.get_conditions() - self.morale) / 10
+        )
+        self.morale = min(round(self.morale, 2), 1)
+        self.fullness = round(fullness, 2)
+
+        self.abandoned = self.morale <= 0 or self.population == 0
 
         increase = round(self.population * fullness * self.morale)
-        delta = increase - decrease
-        self.fullness = round(fullness, 2)
-        self.population += delta + self.immigration
-        self.immigration = 0
-        self.labor.add_available(delta)
+        self.delta = increase - decrease
 
-        self.abandoned = self.morale == 0 or self.population == 0
+    def update(self):
+        self.delta += self.immigration
+        self.population += self.delta
+        self.labor.add_available(self.delta)
 
 
-def delta_morale(delta_full, mortal):
-    # delta_full: [-1, 1] mortal: [0, 1]
-    return delta_full if delta_full >=0 else delta_full / 4 - mortal  # [-1.25, 1]
+def delta_morale(delta_full, mortality, conditions):
+    return delta_full if delta_full >=0 else delta_full / 2 - math.sqrt(mortality) + conditions
 
 
 @dataclass
@@ -273,9 +299,10 @@ class Task:
 
 
 class Resource:
-    def __init__(self, cap):
+    def __init__(self, cap, rate):
         self.carry_cap = cap
         self.resources = cap
+        self.regrowth = rate
         self.produced = 0
 
     def marginal_gain(self, groups):
@@ -301,19 +328,19 @@ class Resource:
         return self.produced
 
     def update(self):
-        self.resources += self.resources * (1 - self.density())
+        self.resources += self.resources * self.regrowth * (1 - self.density())
 
 
 class Wilderness(Resource):
     def __init__(self):
-        super().__init__(10000)
+        super().__init__(10000, .1)
 
     def marginal_gain(self, groups):
         return max(3 + -.5 * groups, -1)
 
 class Field(Resource):
     def __init__(self):
-        super().__init__(100000)
+        super().__init__(100000, .01)
 
     def marginal_gain(self, groups):
         return max(2 + -.2 * groups, -1)

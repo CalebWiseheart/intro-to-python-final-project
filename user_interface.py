@@ -399,3 +399,5 @@ class CityMenu(Menu):
         self.population.obj = city
         self.free_workers.obj = city.labor
         self.fullness.obj = city
+        self.morale.obj = city
+        self.surplus.obj = city

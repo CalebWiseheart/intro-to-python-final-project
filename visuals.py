@@ -13,6 +13,7 @@ class Viewport:
 
     def render_background(self, tiles, graph):
         self.background = pg.Surface((self.rect.width, self.rect.height))
+        self.background.fill("blue")
 
         for y in range(len(tiles)):
             for x in range(len(tiles[y])):
@@ -48,7 +49,6 @@ class Viewport:
         self.rect = self.surface.get_rect()
 
     def clear(self):
-        self.surface.fill("blue")
         self.surface.blit(self.background)
 
     def world_to_screen(self, pos):
