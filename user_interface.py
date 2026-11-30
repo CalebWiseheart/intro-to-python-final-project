@@ -1,5 +1,5 @@
 import pygame as pg
-from models import Task, Labor
+from models import Task
 
 
 # Base class representing a sprite that can be interacted with by the user through the mouse to set options with a
@@ -26,19 +26,18 @@ class UIElement(pg.sprite.Sprite):
         y -= self.rect.y
         return x, y
 
-    # Template method to be called when the mouse interacts with the element
+    # Virtual method to be called when the mouse interacts with the element
     def click(self, mouse):
         x, y = self.as_relative(mouse)
 
 
+# Represents static text
 class Text(UIElement):
     def __init__(self, text, attr, pos, header=False):
         super().__init__(attr, pos)
 
-        if header:
-            self.font = pg.font.SysFont("", 48, True)
-        else:
-            self.font = pg.font.SysFont("", 24)
+        size = 48 if header else 24
+        self.font = pg.font.SysFont("", size, header)
         self.image = self.font.render(text, True, "white")
         self.rect = self.image.get_rect()
 
@@ -47,6 +46,8 @@ class Text(UIElement):
         self.rect = self.image.get_rect()
 
 
+# Represents text that watches an attribute of an object and changes its displayed string to that objects attribute as
+# the attribute changes
 class Info(Text):
     def __init__(self, obj, name, attr, pos,  header=False):
         self.obj = obj
@@ -62,6 +63,7 @@ class Info(Text):
             self.render(self.text)
 
 
+# Represents a clickable button
 class Button(UIElement):
     def __init__(self, image, onclick, attr, pos):
         super().__init__(attr, pos)
@@ -84,6 +86,7 @@ class Button(UIElement):
             self.onclick()
 
 
+# Represents a switch that can increment or decrement a counter
 class Switch(UIElement):
     def __init__(self, attr, pos):
         super().__init__(attr, pos)
@@ -115,6 +118,7 @@ class Switch(UIElement):
             self.count = self.count - 16 if self.count > 0 else 0
 
 
+# Represents a selectable option
 class Option(UIElement):
     def __init__(self, text, attr, pos):
         super().__init__(attr, pos)
@@ -208,6 +212,10 @@ class Menu(UIElement):
         self.elements.update()
         self.render()
 
+
+# Component class for TileMenus that manages the underlying task to be sent back to the city; through a reference to the
+# cities labor component, the position of and a reference to the tile where the task will be done; with methods for
+# updating internal state and returning the task to the city
 class TaskMaker:
     def __init__(self, labor, pos, tile):
         self.labor = labor
@@ -216,6 +224,7 @@ class TaskMaker:
         last_task = self.labor.get_task(self.pos)
         self.task = last_task if last_task is not None else Task.collect(tile)
 
+    # Given a task, cleans up the old task and sets the new task as the task
     def set_task(self, task):
         self.return_workers()
         self.task = task
@@ -223,13 +232,15 @@ class TaskMaker:
 
     # Given a number of workers, adds workers or 0 to the tasks workers, and updates the available workers
     def set_workers(self, workers):
-        # When a construction task takes workers they are never given back
         self.task.workers += self.labor.take_workers(workers - self.task.workers)
 
+    # Removes all workers from the task and adds them back as available to the city
     def return_workers(self):
         self.labor.take_workers(-self.task.workers)
         self.task.workers = 0
 
+    # If there are workers on the task then the task is added to the labor, if else it is ensured there is no task at
+    # the position in the world
     def send(self):
         if self.task.workers > 0:
             self.labor.add_task(self.pos, self.task)
@@ -237,6 +248,7 @@ class TaskMaker:
             self.labor.remove_task(self.pos)
 
 
+# Base class representing a menu for a resource tile
 class TileMenu(Menu):
     def __init__(self, size, elements):
         super().__init__(size, elements)
@@ -256,10 +268,10 @@ class TileMenu(Menu):
         self.kill()
 
 
-# Subclass of Menu that represents a menu for a managing a task on a wilderness tile; through a reference to the current
-# city, the task to give to the city, the position of the tasks tile, and hard coded ui elements; with methods for
-# setting the task, city, and pos after spawning the menu, and for managing the task as the game updates, and for giving
-# the city the task before removing itself from its groups
+# Subclass of TileMenu that represents a menu for a managing a task on a wilderness tile; through a reference to the
+# current city, the task to give to the city, the position of the tasks tile, and hard coded ui elements; with methods
+# for setting the task, city, and pos after spawning the menu, and for managing the task as the game updates, and for
+# giving the city the task before removing itself from its groups
 class WildernessMenu(TileMenu):
     def __init__(self):
         self.counter = Switch("midright", (.9, .3))
@@ -305,6 +317,7 @@ class WildernessMenu(TileMenu):
                 self.counter.count = self.task_maker.task.workers
 
 
+# Subclass of TileMenu that represents a menu for managing a task on a field tile
 class FieldMenu(TileMenu):
     def __init__(self):
         self.counter = Switch("midright", (.9, .3))
@@ -332,6 +345,7 @@ class FieldMenu(TileMenu):
             self.counter.count = self.task_maker.task.workers
 
 
+# Subclass of TileMenu that represents a menu for managing a task on a plains tile, which can only be build tasks
 class PlainMenu(TileMenu):
     def __init__(self):
         self.workers = Info(None, "workers", "center", (.5, .35))
@@ -373,13 +387,15 @@ class PlainMenu(TileMenu):
                 self.workers.obj = self.task_maker.task
 
 
+# Represents a menu for a city that displays all the cities information needed for the player to make management
+# decisions such as the population, available workers, fullness, and morale; with methods for setting the city it is
+# displaying info for
 class CityMenu(Menu):
     def __init__(self, city):
         self.population = Info(city, "population", "midright", (.9, .3))
         self.free_workers = Info(city.labor, "available", "midright", (.9, .4))
         self.fullness = Info(city, "fullness", "midright", (.9, .5))
         self.morale = Info(city, "morale", "midright", (.9, .6))
-        self.surplus = Info(city, "food_supply", "midright", (.9, .7))
 
         super().__init__((250, 375), [
             Text("City Info", "center", (.5, .15)),
@@ -387,12 +403,10 @@ class CityMenu(Menu):
             Text("Free Workers:", "midleft", (.1, .4)),
             Text("Fullness:", "midleft", (.1, .5)),
             Text("Morale:", "midleft", (.1, .6)),
-            Text("Surplus:", "midleft", (.1, .7)),
             self.population,
             self.free_workers,
             self.fullness,
-            self.morale,
-            self.surplus
+            self.morale
         ])
 
     def set_city(self, city):
@@ -400,4 +414,3 @@ class CityMenu(Menu):
         self.free_workers.obj = city.labor
         self.fullness.obj = city
         self.morale.obj = city
-        self.surplus.obj = city

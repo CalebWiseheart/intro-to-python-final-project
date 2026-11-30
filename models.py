@@ -9,18 +9,18 @@ from dataclasses import dataclass
 # and for updating the world once the button is pressed
 class World:
     def __init__(self):
-        self.tiles = []
+        self.tiles: list[list[City | Resource | None]] = []
         self.city_graph = {}
-        self.population = 128
+        self.population = 16
         self.current_pos = None
 
     # Given a position in the world returns the tile at that position
-    def get_tile(self, pos) -> City | Wilderness | Field | None:
+    def get_tile(self, pos):
         x, y = pos
         return self.tiles[y][x]
 
     # Returns a reference to the city at current pos
-    def get_city(self) -> City:
+    def get_city(self):
         x, y = self.current_pos
         return self.tiles[y][x]
 
@@ -40,6 +40,13 @@ class World:
                 edges.append(vertex)
 
         self.city_graph[city] = edges
+
+    # Given a city, removes it from the graph
+    def remove_city(self, city):
+        for edge in self.city_graph[city]:
+            self.city_graph[edge].remove(city)
+
+        del self.city_graph[city]
 
     # Given the side length of the world, fills its tiles list randomly with wilderness and plains tiles up to the side
     # length with one city tile in the center, then sets the current pos to the starting city, adds the starting city to
@@ -75,23 +82,31 @@ class World:
 
             city.labor.remove_task((x, y))
 
+    # Iterates over each item in tiles and updates the tile if it is not a city
     def update_resources(self):
         for row in self.tiles:
             for tile in row:
                 if type(tile) is not City and tile is not None:
                     tile.update()
 
+    # Iterates over each city and calls cultivate on it, then the cities tiles are constructed; then if the city is
+    # abandoned its remaining population is scattered amongst its neighboring cities weighted by distance and the city
+    # is removed from the graph
     def cultivate_cities(self):
         for city in list(self.city_graph.keys()):
             city.cultivate()
             self.construct_tiles(city)
-            if city.abandoned and city.population > 0:
+            if city.abandoned:
                 sum_distance = sum([get_distance(city.location, edge.location) for edge in self.city_graph[city]])
                 for edge in self.city_graph[city]:
                     edge.immigration += round(
                         (sum_distance - get_distance(city.location, edge.location)) / sum_distance * city.population
                     )
-                del self.city_graph[city]
+                city.labor.add_available(-city.population)
+                city.population = 0
+                city.morale = 0
+                city.fullness = 0
+                self.remove_city(city)
 
     # Iterates over each city and its edges in the graph; if a city has a higher morale than its edge then immigration
     # occurs if else then emigration occurs; each city is checked twice
@@ -107,7 +122,7 @@ class World:
     # each edge weighted by its fullness
     def trade(self):
         for city in self.city_graph:
-            sum_full = sum([edge.fullness if edge.fullness else 0 for edge in self.city_graph[city]])
+            sum_full = sum([edge.fullness if edge.fullness < 1 else 0 for edge in self.city_graph[city]])
             if sum_full != 0:
                 for edge in self.city_graph[city]:
                     if edge.food_supply == 0:
@@ -115,13 +130,14 @@ class World:
                         city.food_supply -= export
                         edge.food_supply += export
 
+    # Iterates over each city and calls update and calculates the sum of all city populations
     def update_cities(self):
         self.population = 0
         for city in self.city_graph:
             city.update()
             self.population += city.population
 
-    # updates all the tiles and cities
+    # Updates all the tiles and cities
     def update(self):
         self.update_resources()
         self.cultivate_cities()
@@ -193,6 +209,10 @@ class Labor:
     def get_hunger(self):
         return self.hunters * 4 + self.farmers * 3 + self.available * 2
 
+    # Returns a number [0, 1] that represents how hard the population is being worked with farmers being the least
+    # content and available workers are the most content; the result is calculated like a weighted average so that 1 is
+    # returned if the entire population is available, .5 is returned if the entire population are hunters, and 0 is
+    # returned if the entire population are farmers; used for calculating morale
     def get_conditions(self):
         return (self.available + self.hunters * .5) / (self.available + self.hunters + self.farmers)
 
@@ -225,6 +245,9 @@ class Labor:
                     task.workers = 0
 
 
+# Represents a city in the world through the location in the world list, the cities population, morale, fullness, and
+# food supply, a labor component, and a bool indicating if the city is still active; with methods for collecting
+# resources and moving the state forward
 class City:
     def __init__(self, loc):
         self.location = loc
@@ -240,16 +263,16 @@ class City:
         self.immigration = 0
         self.delta = 0
 
+    # Collects resources from the labor component, updates morale and fullness, then calculates the population change
+    # before factoring for migration; called before migration and trade is calculated in World.update because morale and
+    # fullness must be up to date, and new cities must be built before migration and trade can be calculated
     def cultivate(self):
         self.food_supply += self.labor.complete_tasks(self.morale)
 
-        starvation = max(self.population - self.food_supply, 0)
-        disease = 0
-        natural = 0
-        decrease = starvation + disease + natural
+        decrease = max(self.population - self.food_supply, 0)
 
         hunger = self.labor.get_hunger()
-        fullness = min(self.food_supply / hunger if not starvation else 0, 1)
+        fullness = min(self.food_supply / hunger if not decrease else 0, 1)
         self.food_supply -= min(hunger, self.food_supply)
 
         self.morale += delta_morale(
@@ -260,25 +283,31 @@ class City:
         self.morale = min(round(self.morale, 2), 1)
         self.fullness = round(fullness, 2)
 
-        self.abandoned = self.morale <= 0 or self.population == 0
+        self.abandoned = self.morale <= 0 or self.population <= 0
 
         increase = round(self.population * fullness * self.morale)
         self.delta = increase - decrease
 
+    # Factors immigration into the final population change and updates the population and available workers
     def update(self):
         self.delta += self.immigration
         self.population += self.delta
         self.labor.add_available(self.delta)
 
 
-def delta_morale(delta_full, mortality, conditions):
-    return delta_full if delta_full >=0 else delta_full / 2 - math.sqrt(mortality) + conditions
+# Helper function for city.cultivate that given the change in fullness [-1, 1], the percentage of population decrease
+# [0, 1], and a factor representing the labor conditions relative to the current morale divided by a step [-1, 1];
+# returns the change in morale
+def delta_morale(delta_full, mortality, labor_factor):
+    return delta_full if delta_full >=0 else delta_full / 2 - math.sqrt(mortality) + labor_factor
 
 
+# Data class representing a task to be completed by a city through the number of workers, the resource tile where the
+# task will be carried out, and the type of task to do; with factory methods for creating tasks of each type
 @dataclass
 class Task:
     workers: int
-    tile: object
+    tile: Resource
     type: str
 
     @staticmethod
@@ -298,6 +327,9 @@ class Task:
         return Task(128, tile, "build city")
 
 
+# Base class representing a tile containing food in the world through the carrying capacity of food, the total amount of
+# food that can be taken, the rate at which the food regenerates, and the last amount of food produced; with methods for
+# extracting and regenerating food
 class Resource:
     def __init__(self, cap, rate):
         self.carry_cap = cap
@@ -305,15 +337,22 @@ class Resource:
         self.regrowth = rate
         self.produced = 0
 
+    # Virtual method that given an amount of size 16 worker groups, can be overridden to return the additional food per
+    # worker gained by adding the last worker group
     def marginal_gain(self, groups):
         return 1
 
+    # Returns the available resources as a percentage of the carrying capacity
     def density(self):
         return self.resources / self.carry_cap
 
+    # Given the amount of size 16 worker groups sent, returns the amount of food produced by each worker based off the
+    # marginal gain
     def worker_output(self, groups):
         return max(sum([self.marginal_gain(i) for i in range(1, groups + 1)]), 1)
 
+    # Given the number of workers sent, the distance the workers travel, and the morale of the workers; returns the
+    # amount of food produced by these workers and subtracts that number from its total resources
     def collect(self, workers, distance, morale):
         groups = workers // 16
         distance_factor = (-.5 * (distance - 1) + 1)
@@ -327,6 +366,7 @@ class Resource:
         self.resources -= self.produced
         return self.produced
 
+    # Regrows resources based on the regrowth rate and density
     def update(self):
         self.resources += self.resources * self.regrowth * (1 - self.density())
 
@@ -338,6 +378,7 @@ class Wilderness(Resource):
     def marginal_gain(self, groups):
         return max(3 + -.5 * groups, -1)
 
+
 class Field(Resource):
     def __init__(self):
         super().__init__(100000, .01)
@@ -346,6 +387,7 @@ class Field(Resource):
         return max(2 + -.2 * groups, -1)
 
 
+# Helper function that given two points in the world returns the distance between them using the pythagorean theorem
 def get_distance(at, to):
     a1, b1 = at
     a2, b2 = to

@@ -37,7 +37,6 @@ def main():
         plain_menu.close()
         field_menu.close()
 
-
     def update_and_refresh():
         close_menus()
         world.update()
@@ -111,8 +110,10 @@ def main():
                         world.current_pos = tile_pos
                         viewport.set_center(world.current_pos)
                         viewport.render_background(world.tiles, world.city_graph)
-                        city_menu.set_city(world.get_city())
-                        city_menu.spawn(ui, viewport.rect, "topleft", (.01, .01))
+                        if not tile.abandoned:
+                            city_menu.set_city(world.get_city())
+                            city_menu.spawn(ui, viewport.rect, "topleft", (.01, .01))
+                        close_menus()
                     else:
                         close_menus()
                         plain_menu.spawn(ui, viewport.rect, spawn_attr, spawn_pos)
